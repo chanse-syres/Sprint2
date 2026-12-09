@@ -9,7 +9,7 @@
 <body>
   <header>
     <% if (user) { %>
-      <a href="/users/<%= user.username %>" class="home-button">Home</a>
+      <a href="/users/<%= encodeURIComponent(user.username) %>" class="home-button">Home</a>
       <div class="profile-menuejs">
         <div class="profile-pic-containerejs" onclick="toggleDropdown()">
           <img src="<%= user.profilePicture || '/images/myblogdefaultimage1.png' %>" class="profile-picejs" alt="Profile Picture">
@@ -40,7 +40,7 @@
   <footer class="global-footer">
     <nav>
       <% if (user) { %>
-        <a href="/users/<%= user.username %>">Home Page</a> |
+        <a href="/users/<%= encodeURIComponent(user.username) %>">Home Page</a> |
       <% } else { %>
         <a href="/index.html">Home Page</a> |
       <% } %>

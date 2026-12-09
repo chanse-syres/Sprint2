@@ -3,6 +3,13 @@ const mongoose = require('mongoose');
 
 // Defines a schema for the user.
 const userSchema = new mongoose.Schema({
+  emailVerifiedAt: { type: Date, default: null },
+  verificationHash: { type: String, select: false },
+  verificationSentAt: Date,
+  verificationExpiresAt: Date,
+  verificationAttempts: Number,
+  profilePictureData: { type: Buffer, select: false },
+  bannerImageData: { type: Buffer, select: false },
   username: { type: String, required: true, unique: true }, // Defines a username field that is a String, must be provided (required), and must be unique.
   email: { type: String, required: true, unique: true },   // Defines a email field that is a String, must be provided (required), and must be unique.
   password: { type: String, required: true },   // Defines a password field that is of type String and required. (This is hashed, so database admins cannot see the passwords.)

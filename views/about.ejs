@@ -42,17 +42,15 @@
     var confirmAction = confirm("Remove profile picture?");
     if (confirmAction) {
       // if User clicked yes; redirect to the route that handles profile picture removal
-      window.location.href = '/remove-profile-pic';
-    } else {
-      // if (else) User clicked no; just redirect back to the user's main page
-      window.location.href = `/users/${<%= user.username %>}`;
+      document.getElementById('removeProfileForm').submit();
     }
   }
     </script>
 </head>
 <body>
+  <form id="removeProfileForm" action="/remove-profile-pic" method="post" hidden></form>
     <header>
-        <a href="/users/<%= user.username %>" class="home-button">Home</a>
+        <a href="/users/<%= encodeURIComponent(user.username) %>" class="home-button">Home</a>
         <!-- Displays the greeting message and the user's username -->
         <h1>About</h1>
             
@@ -94,7 +92,7 @@
     <nav>
       <% if (user) { %>
         <!-- If user is logged in, link to the dynamic home page -->
-        <a href="/users/<%= user.username %>">Home Page</a> |
+        <a href="/users/<%= encodeURIComponent(user.username) %>">Home Page</a> |
       <% } else { %>
         <!-- If user is not logged in, link to the static home page -->
         <a href="/index.html">Home Page</a> |

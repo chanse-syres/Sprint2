@@ -47,15 +47,13 @@ This page is a dynamic placeholder for all the accounts that get registered in t
   var confirmAction = confirm("Remove profile picture?");
   if (confirmAction) {
     // if User clicked yes; redirect to the route that handles profile picture removal
-    window.location.href = '/remove-profile-pic';
-  } else {
-    // if (else) User clicked no; just redirect back to the user's main page
-    window.location.href = `/users/${<%= user.username %>}`;
+    document.getElementById('removeProfileForm').submit();
   }
 }
   </script>
 </head>
 <body>
+  <form id="removeProfileForm" action="/remove-profile-pic" method="post" hidden></form>
 <header>
   <!-- Displays the greeting message and the user's username -->
   <h1>
@@ -118,10 +116,10 @@ This page is a dynamic placeholder for all the accounts that get registered in t
     </div>
 
     <div class="user-nav">
-      <a href="/users/<%= user.username %>/blog">Blog</a>
-      <a href="/users/<%= user.username %>/text">Text</a>
-      <a href="/users/<%= user.username %>/photo">Pic</a>
-      <a href="/users/<%= user.username %>/video">Video</a>
+      <a href="/users/<%= encodeURIComponent(user.username) %>/blog">Blog</a>
+      <a href="/users/<%= encodeURIComponent(user.username) %>/text">Text</a>
+      <a href="/users/<%= encodeURIComponent(user.username) %>/photo">Pic</a>
+      <a href="/users/<%= encodeURIComponent(user.username) %>/video">Video</a>
     </div>
     <br>
     <br />
@@ -158,7 +156,7 @@ This page is a dynamic placeholder for all the accounts that get registered in t
   function confirmRemoveBanner() {
   var confirmAction = confirm("Remove banner image?");
   if (confirmAction) {
-    window.location.href = '/remove-banner-image';
+    document.getElementById('deleteBannerForm').submit();
   }
 }
   
