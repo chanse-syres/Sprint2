@@ -4,65 +4,33 @@ const mongoose = require('mongoose'); // ODM library for MongoDB and Node.js
 const session = require('express-session'); // Module to create sessions
 const nodemailer = require('nodemailer'); // Module for sending emails
 const User = require('./models/User'); // Imports the User model
-const multer = require('multer'); // Utilizes the multer library for handling multipart/form-data, primarily used for uploading files.
+const { installMedia } = require('./profile-media');
+const { startVerification, verify, regenerate } = require('./account-verification');
 const path = require('path'); // Incorporates the path module to provide utilities for working with file and directory paths.
 const bcrypt = require('bcryptjs'); // Employs bcryptjs for hashing passwords, enhancing security by securely storing user passwords.
 const saltRounds = 10; // Defines salt rounds as a constant
 require('dotenv').config();
-
-// Configures storage for multer to define how files should be stored on the server.
-const storage = multer.diskStorage({
-  // Sets the destination where uploaded files will be stored. This function uses 'public/uploads/' as the storage location.
-  destination: function (req, file, cb) {
-    cb(null, 'public/uploads/')
-  },
-  // Determines the filename for stored files. This function generates filenames based on the original field name, the current timestamp, and the original file extension, ensuring uniqueness.
-  filename: function (req, file, cb) { 
-    cb(null, file.fieldname + '-' + Date.now() + path.extname(file.originalname))
-  }
-});
-
-// Creates a multer instance with the defined storage configuration. This instance ('upload') can be used as middleware in routes to handle file uploads.
-const upload = multer({ storage: storage }); // 
-
-// In app.js
-
-// Multer storage for profile pictures is already defined, let's define it for banner images.
-const bannerStorage = multer.diskStorage({
-  destination: function (req, file, cb) {
-    cb(null, 'public/bannerUploads/')
-  },
-  filename: function (req, file, cb) { 
-    cb(null, file.fieldname + '-' + Date.now() + path.extname(file.originalname))
-  }
-});
-
-const bannerUpload = multer({ storage: bannerStorage });
 
 // Creates an Express application
 const app = express();
 const port = 3000; // Port number where the server will listen
 
 // Middleware setup
-app.use(express.urlencoded({ extended: true })); // Parse URL-encoded bodies
+app.use(express.urlencoded({ extended: false })); // Parse URL-encoded bodies
 app.use(session({
   secret: process.env.SESSION_SECRET, // Secret key for signing the session ID cookie
   resave: false, // Do not force session to be saved back to the session store
-  saveUninitialized: true, // Forces a session that is "uninitialized" to be saved to the store
+  saveUninitialized: false,
+  cookie: { httpOnly: true, sameSite: 'lax' },
 }));
 
-// Serves static files from the 'public' directory
-app.use(express.static('public'));
+installMedia(app, User, path.join(__dirname, 'public'), [
+  { route: '/upload-profile-pic', field: 'profilePic', property: 'profilePicture', legacyDir: 'uploads' },
+  { route: '/upload-banner-image', field: 'bannerImage', property: 'bannerImage', legacyDir: 'bannerUploads' },
+]);
 
 // Sets EJS as the view engine for the application
 app.set('view engine', 'ejs');
-
-// Connects to MongoDB Atlas database the actual connection string looks like this: 
-//mongodb+srv://<username>:<password>@myblogdatabase.cvpz0hl.mongodb.net/?retryWrites=true&w=majority
-const dbURI = process.env.LOGININFO;
-mongoose.connect(dbURI)
-  .then(() => console.log('Connected to MongoDB Atlas'))
-  .catch(err => console.error('Error connecting to MongoDB Atlas', err));
 
 // Configures Nodemaile for sending emails to users on verification
 const transporter = nodemailer.createTransport({
@@ -80,6 +48,10 @@ app.post('/register', async (req, res) => {
   const { username, email, password, confirmPassword } = req.body;
 
   // Checks if passwords match
+  if (typeof username !== 'string' || !username.trim() || typeof password !== 'string' || !password ||
+      typeof email !== 'string' || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)) {
+    return res.status(400).send('Enter a username, email address and password.');
+  }
   if (password !== confirmPassword) {
     return res.status(400).send('Passwords do not match.');
   }
@@ -104,22 +76,7 @@ app.post('/register', async (req, res) => {
     });
     await user.save();
 
-    // Generates a verification code and send an email
-    const verificationCode = Math.floor(100000 + Math.random() * 900000);
-    transporter.sendMail({
-      from: 'YOUR_EMAIL_ADDRESS', 
-      to: email,
-      subject: 'Verify Your Account',
-      text: `Your verification code is: ${verificationCode}`
-    }, (error, info) => {
-      if (error) {
-        return res.status(500).send('Failed to send verification email.');
-      } else {
-        req.session.verificationCode = verificationCode;
-        req.session.userId = user._id; // Saves the user's ID in the session
-        res.redirect('/verify.html'); // Redirects to the verification page
-      }
-    });
+    await startVerification(req, res, user, User, transporter);
   } catch (error) {
     console.error('Registration error:', error);
     res.status(500).send('Internal server error.');
@@ -129,6 +86,9 @@ app.post('/register', async (req, res) => {
 // Route for handling user login requests:
 app.post('/login', async (req, res) => {
   const { username, password } = req.body;
+  if (typeof username !== 'string' || typeof password !== 'string') {
+    return res.status(401).send('Invalid username or password.');
+  }
   try {
     const user = await User.findOne({ username });
     if (!user) {
@@ -138,6 +98,8 @@ app.post('/login', async (req, res) => {
     if (!isMatch) {
       return res.status(401).send('Invalid username or password.');
     }
+    if (!user.emailVerifiedAt) return await startVerification(req, res, user, User, transporter);
+    await regenerate(req.session);
     req.session.userId = user._id;
     req.session.username = user.username;
 
@@ -147,7 +109,7 @@ app.post('/login', async (req, res) => {
       res.redirect('/upload-prompt');
     } else {
       // Redirect to user's profile page if they have a profile picture
-      res.redirect(`/users/${username}`);
+      res.redirect(`/users/${encodeURIComponent(username)}`);
     }
   } catch (error) {
     console.error('Login error:', error);
@@ -219,57 +181,13 @@ app.get('/users/:username/text', async (req, res) => {
   }
 });
 
-const userSchema = new mongoose.Schema({
-  username: { type: String, required: true, unique: true },
-  // Defines a schema for the user with a username field that must be unique.
-  email: { type: String, required: true, unique: true },
-  // Defines an email field that must also be unique.
-  password: { type: String, required: true },
-  // Defines a password field that is required.
-  profilePicture: { type: String },
-  // Adds a new field for the profile picture URL or path.
-  bannerImage: { type: String }
-});
-
-app.post('/verify', async (req, res) => {
-  const { code } = req.body;
-  // Destructures the verification code from the request body.
-  if (req.session.verificationCode && code == req.session.verificationCode) {
-    // If a verification code is stored in the session and it matches the provided code,
-    res.redirect('/success.html');
-    // Redirects the user to a success page.
-  } else {
-    res.status(400).send('Invalid verification code.');
-    // If the verification code does not match, send a 400 Bad Request status.
-  }
-});
-
-// Route for uploading a user's profile picture. It uses multer middleware to handle the file upload.
-app.post('/upload-profile-pic', upload.single('profilePic'), async (req, res) => {
-  try {
-    const userId = req.session.userId;
-    if (!userId) {
-      // If no user ID is present in the session, it implies the user is not logged in.
-      return res.status(401).send('You must be logged in.');
-    }
-
-    // Updates the user's profile picture path in the database directly
-    await User.findByIdAndUpdate(userId, 
-      { $set: { profilePicture: `/uploads/${req.file.filename}` } }, 
-      { new: true, runValidators: true }
-    );
-
-    // Redirects to the user's profile page
-    res.redirect(`/users/${req.session.username}`);
-  } catch (error) {
-    // Logs and responds with an error message if the upload process fails.
-    console.error('Profile picture upload error:', error);
-    res.status(500).send('An error occurred during the upload.');
-  }
+app.post('/verify', async (req, res, next) => {
+  try { await verify(req, res, User); }
+  catch (err) { next(err); }
 });
 
 // Route for removing a user's profile picture.
-app.get('/remove-profile-pic', async (req, res) => {
+app.post('/remove-profile-pic', async (req, res) => {
   if (!req.session.userId) {
     // Checks if the user is logged in by looking for a user ID in the session.
     return res.redirect('/login.html');
@@ -277,13 +195,12 @@ app.get('/remove-profile-pic', async (req, res) => {
 
   try {
     // Updates the user document to remove the profile picture path
-    await User.findByIdAndUpdate(req.session.userId, { $unset: { profilePicture: "" } });
+    await User.findByIdAndUpdate(req.session.userId, { $unset: { profilePicture: "", profilePictureData: "" } });
 
     // Redirects to the user's profile page
-    res.redirect(`/users/${req.session.username}`);
+    res.redirect(`/users/${encodeURIComponent(req.session.username)}`);
   } catch (error) {
     // Logs and responds with an error message if there's an issue removing the profile picture.
-    console.error('Remove profile picture error:', error);
     console.error('Remove profile picture error:', error);
     res.status(500).send('An error occurred while removing the profile picture.');
   }
@@ -297,34 +214,14 @@ app.get('/upload-prompt', (req, res) => {
 });
 
 // In app.js
-app.post('/upload-banner-image', bannerUpload.single('bannerImage'), async (req, res) => {
-  try {
-    const userId = req.session.userId;
-    if (!userId) {
-      return res.status(401).send('You must be logged in.');
-    }
-    
-    await User.findByIdAndUpdate(userId, 
-      { $set: { bannerImage: `/bannerUploads/${req.file.filename}` } },
-      { new: true, runValidators: true }
-    );
-    
-    res.redirect(`/users/${req.session.username}`);
-  } catch (error) {
-    console.error('Banner image upload error:', error);
-    res.status(500).send('An error occurred during the upload.');
-  }
-});
-
-// In app.js
-app.get('/remove-banner-image', async (req, res) => {
+app.post('/remove-banner-image', async (req, res) => {
   if (!req.session.userId) {
     return res.redirect('/login.html');
   }
 
   try {
-    await User.findByIdAndUpdate(req.session.userId, { $unset: { bannerImage: "" } });
-    res.redirect(`/users/${req.session.username}`);
+    await User.findByIdAndUpdate(req.session.userId, { $unset: { bannerImage: "", bannerImageData: "" } });
+    res.redirect(`/users/${encodeURIComponent(req.session.username)}`);
   } catch (error) {
     console.error('Remove banner image error:', error);
     res.status(500).send('An error occurred while removing the banner image.');
@@ -394,8 +291,10 @@ app.get('/contact', async (req, res) => {
   }
 });
 
-// Starts the server
-app.listen(port, () => {
-  console.log(`Server running at http://localhost:${port}`);
-});
-// Listens for connections on the specified port and logs a message when the server is running.
+if (require.main === module) {
+  mongoose.connect(process.env.LOGININFO)
+    .then(() => app.listen(port, () => console.log('Server listening on port ' + port)))
+    .catch(err => { console.error('MongoDB connection failed:', err.message); process.exitCode = 1; });
+}
+
+module.exports = app;
